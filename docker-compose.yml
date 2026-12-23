@@ -1,0 +1,48 @@
+# docker compose up --build
+#   API          http://localhost:8080
+#   fake bank    http://localhost:8081
+# Then run: docker compose run --rm reconcile
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ledger
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      retries: 20
+
+  bank:
+    build: .
+    entrypoint: ["/usr/local/bin/fakebank"]
+    command: ["-chaos", "${CHAOS:-0.1}"]
+    environment:
+      WEBHOOK_URL: http://api:8080/webhooks/bank
+      WEBHOOK_SECRET: dev-secret
+    ports: ["8081:8081"]
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/ledger?sslmode=disable
+      BANK_URL: http://bank:8081
+      WEBHOOK_SECRET: dev-secret
+    ports: ["8080:8080"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      bank:
+        condition: service_started
+
+  reconcile:
+    build: .
+    entrypoint: ["/usr/local/bin/reconcile"]
+    environment:
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/ledger?sslmode=disable
+      BANK_URL: http://bank:8081
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ["tools"]
